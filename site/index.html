@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#eef2f9">
   <meta name="format-detection" content="telephone=no">
   <title>股债利差 · 实时观测</title>
-  <meta name="description" content="沪深300、上证50、中证500、上证100股债利差实时观测。股债利差 = 1/PE(TTM) − 10年期国债收益率。">
+  <meta name="description" content="沪深300、上证50、中证500、上证100股债利差与股债相关性实时观测。股债利差 = 1/PE(TTM) − 10年期国债收益率。">
   <meta property="og:title" content="股债利差 · 实时观测">
   <meta property="og:description" content="沪深300、上证50、中证500、上证100的股债性价比，一屏看清。">
   <style>
@@ -314,6 +314,30 @@
     .sw-lower { background: #8b5cf6; }
     .chart-hint { border-top: 1px solid rgba(15, 23, 42, 0.055); padding-top: 7px; font-size: 8.5px; line-height: 1.6; color: #9aa7b8; }
 
+    .corr-panel { padding: 14px 12px 12px; }
+    .corr-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 2px 4px; }
+    .corr-value {
+      font-size: 43px; font-weight: 750; line-height: 1.02; letter-spacing: -0.045em;
+      color: var(--navy); font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .corr-value[data-tone="hedge"] { color: #0b7a43; }
+    .corr-value[data-tone="positive"] { color: #a65707; }
+    .corr-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
+    .corr-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      height: 22px; padding: 0 8px; border-radius: 999px;
+      background: rgba(15, 23, 42, 0.055); color: #52637a;
+      font-size: 9.5px; font-weight: 700; white-space: nowrap;
+    }
+    .corr-pill::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+    .corr-pill[data-tone="hedge"] { background: rgba(24, 160, 88, 0.1); color: #0b7a43; }
+    .corr-pill[data-tone="positive"] { background: rgba(245, 158, 11, 0.13); color: #a65707; }
+    .corr-sub { font-size: 8.5px; line-height: 1.4; color: #93a0b3; text-align: right; }
+    .corr-wrap { position: relative; height: 165px; margin: 5px 0 4px; }
+    #corrChart { width: 100%; height: 100%; display: block; }
+    .corr-hint { border-top: 1px solid rgba(15, 23, 42, 0.055); padding-top: 7px; font-size: 8.5px; line-height: 1.6; color: #9aa7b8; }
+    .corr-hint b { display: block; margin-bottom: 1px; font-size: 10px; font-weight: 700; color: #52637a; }
+
     .readout h3 { margin: 2px 0 10px; font-size: 16px; font-weight: 750; letter-spacing: -0.01em; }
     .formula {
       display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px;
@@ -525,6 +549,28 @@
       <div class="chart-hint">左轴：股债利差（%）· 右轴：指数点位。均线与 ±2σ 按近 2.5 年滚动计算；轻触图表查看历史明细。</div>
     </section>
 
+    <section class="panel corr-panel" aria-labelledby="corrTitle">
+      <div class="chart-top">
+        <div><div class="kicker">CORRELATION</div><h3 id="corrTitle">股债相关性</h3></div>
+        <div class="ranges" id="corrRanges" role="group" aria-label="相关性滚动窗口">
+          <button type="button" data-corr="20">20日</button>
+          <button type="button" data-corr="60" class="active">60日</button>
+          <button type="button" data-corr="120">120日</button>
+        </div>
+      </div>
+      <div class="corr-head">
+        <div class="corr-value" id="corrValue" data-tone="neutral">—</div>
+        <div class="corr-side">
+          <span class="corr-pill" id="corrPill" data-tone="neutral">—</span>
+          <span class="corr-sub" id="corrSub">正在计算…</span>
+        </div>
+      </div>
+      <div class="corr-wrap">
+        <canvas id="corrChart" aria-label="股债日收益滚动相关系数历史走势"></canvas>
+      </div>
+      <div class="corr-hint"><b id="corrSignalTitle">—</b><span id="corrHintText">—</span></div>
+    </section>
+
     <section class="panel readout" aria-labelledby="readoutTitle">
       <div class="kicker">READOUT</div>
       <h3 id="readoutTitle">当前读数</h3>
@@ -569,6 +615,7 @@
     var calc = window.GuzhaiCalc;
     var COLORS = { spread: '#4f7df7', index: '#d92d20', mean: '#f2993f', upper: '#67a957', lower: '#8b5cf6' };
     var RANGE_MONTHS = { '10y': 120, '5y': 60, '3y': 36, '1y': 12 };
+    var CORR_WINDOWS = [20, 60, 120];
     var ID_NAMES = { hs300: '沪深300', sz50: '上证50', zz500: '中证500', sz100: '上证100' };
     var ID_CODES = { hs300: '000300.SH', sz50: '000016.SH', zz500: '000905.SH', sz100: '000132.SH' };
     var INDEX_IDS = ['hs300', 'sz50', 'zz500', 'sz100'];
@@ -581,6 +628,8 @@
       payload: null,
       metrics: null,
       series: [],
+      corrWindow: 60,
+      corr: [],
       geom: null,
       hover: null,
       requestSeq: 0,
@@ -1059,6 +1108,136 @@
       return 0;
     }
 
+    function renderCorrelation() {
+      var corr = state.corr || [];
+      var last = null;
+      for (var i = corr.length - 1; i >= 0; i--) {
+        if (corr[i] !== null && isFinite(corr[i])) { last = corr[i]; break; }
+      }
+      var signal = calc.correlationSignal(last);
+      var valueEl = $('corrValue');
+      valueEl.dataset.tone = signal.tone;
+      if (last === null || !isFinite(last)) {
+        valueEl.textContent = '—';
+      } else {
+        var abs = Math.abs(last).toFixed(2);
+        valueEl.textContent = (last > 0.005 ? '+' : last < -0.005 ? '−' : '') + abs;
+      }
+      var pill = $('corrPill');
+      pill.dataset.tone = signal.tone;
+      pill.textContent = signal.label;
+      var card = state.payload ? findCard(state.payload, state.index) : null;
+      $('corrSub').textContent = state.corrWindow + '日滚动 · ' + (card ? card.name : ID_NAMES[state.index]);
+      $('corrSignalTitle').textContent = signal.title;
+      $('corrHintText').textContent = (last === null ? '样本不足。' : signal.text + ' ') +
+        '用股票日收益与10年期国债日收益（收益率变动反向）计算；图表区间与上方一致。';
+    }
+
+    function drawCorrChart() {
+      var canvas = $('corrChart');
+      var series = state.series;
+      var corr = state.corr || [];
+      if (!canvas || !series || !series.length || !corr.length) return;
+      var rect = canvas.getBoundingClientRect();
+      var W = Math.round(rect.width);
+      var H = Math.round(rect.height);
+      if (W < 40 || H < 40) return;
+      var dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+      }
+      var ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+
+      var pad = { l: 30, r: 8, t: 7, b: 19 };
+      var plotW = W - pad.l - pad.r;
+      var plotH = H - pad.t - pad.b;
+      var start = rangeStartIndex(series, state.range);
+      var n = series.length - start;
+      if (n < 2) return;
+      var dates = [];
+      for (var i = start; i < series.length; i++) dates.push(series[i][0]);
+      function xAt(i) { return pad.l + (i / (n - 1)) * plotW; }
+      function yAt(v) { return pad.t + (1 - (v + 1) / 2) * plotH; }
+
+      // 背景：零线上方（同向）与下方（反向）用极淡底色区分
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.045)';
+      ctx.fillRect(pad.l, pad.t, plotW, plotH / 2);
+      ctx.fillStyle = 'rgba(24, 160, 88, 0.04)';
+      ctx.fillRect(pad.l, pad.t + plotH / 2, plotW, plotH / 2);
+
+      ctx.font = '9px ' + getComputedStyle(document.body).fontFamily;
+      ctx.textBaseline = 'middle';
+      var levels = [1, 0.5, 0, -0.5, -1];
+      levels.forEach(function (level) {
+        var y = yAt(level);
+        ctx.strokeStyle = level === 0 ? 'rgba(15, 23, 42, 0.22)' : 'rgba(15, 23, 42, 0.065)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash(level === 0 ? [3, 3] : []);
+        ctx.beginPath();
+        ctx.moveTo(pad.l, y + 0.5);
+        ctx.lineTo(pad.l + plotW, y + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#9aa7b8';
+        ctx.textAlign = 'right';
+        ctx.fillText(level.toFixed(1), pad.l - 5, y);
+      });
+
+      ctx.fillStyle = '#9aa7b8';
+      ctx.textBaseline = 'top';
+      var labelCount = 4;
+      for (var j = 0; j < labelCount; j++) {
+        var idx = Math.round((n - 1) * (j / (labelCount - 1)));
+        var label = dates[idx].slice(0, 7).replace('-', '/');
+        if (j === 0) { ctx.textAlign = 'left'; ctx.fillText(label, pad.l, H - pad.b + 5); }
+        else if (j === labelCount - 1) { ctx.textAlign = 'right'; ctx.fillText(label, pad.l + plotW, H - pad.b + 5); }
+        else { ctx.textAlign = 'center'; ctx.fillText(label, pad.l + (plotW * j) / (labelCount - 1), H - pad.b + 5); }
+      }
+
+      var hasPoint = false;
+      var lastPointX = null, lastPointY = null, lastValue = null;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.l, pad.t, plotW, plotH);
+      ctx.clip();
+      ctx.strokeStyle = '#6d7ff5';
+      ctx.lineWidth = 1.8;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      var started = false;
+      for (var k = start; k < series.length; k++) {
+        var value = corr[k];
+        if (value === null || !isFinite(value)) { started = false; continue; }
+        var x = xAt(k - start);
+        var y = yAt(value);
+        if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
+        hasPoint = true;
+        lastPointX = x; lastPointY = y; lastValue = value;
+      }
+      ctx.stroke();
+      if (lastPointX !== null) {
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = lastValue <= -0.2 ? '#0b7a43' : lastValue >= 0.2 ? '#a65707' : '#6d7ff5';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(lastPointX, lastPointY, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      if (!hasPoint) {
+        ctx.fillStyle = '#9aa7b8';
+        ctx.font = '10px ' + getComputedStyle(document.body).fontFamily;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('当前区间暂无足够样本', pad.l + plotW / 2, pad.t + plotH / 2);
+      }
+    }
+
     function renderChartLoading(show, empty) {
       $('chartLoading').hidden = !show;
       $('chartEmpty').hidden = !empty;
@@ -1221,15 +1400,22 @@
       state.metrics = state.series.length
         ? calc.computeMetrics(state.series, data.window_months || 30, display && display.mode === 'intraday' ? display.spread : undefined)
         : null;
+      state.corr = state.series.length && calc.rollingCorrelation
+        ? calc.rollingCorrelation(state.series, state.corrWindow)
+        : [];
       renderTabs();
       renderHero(data);
       renderReadout(data);
+      renderCorrelation();
       renderMeta(data);
       renderStatus(data);
       renderChartLoading(false, !state.metrics);
       state.hover = null;
       $('chartTip').hidden = true;
-      requestAnimationFrame(drawChart);
+      requestAnimationFrame(function () {
+        drawChart();
+        drawCorrChart();
+      });
     }
 
     function showChartLoading() {
@@ -1382,6 +1568,23 @@
         state.hover = null;
         $('chartTip').hidden = true;
         drawChart();
+        drawCorrChart();
+      });
+      $('corrRanges').addEventListener('click', function (ev) {
+        var btn = ev.target.closest('button[data-corr]');
+        if (!btn) return;
+        var win = Number(btn.dataset.corr);
+        if (CORR_WINDOWS.indexOf(win) < 0 || win === state.corrWindow) return;
+        state.corrWindow = win;
+        setStorage('gz.m.corr', String(win));
+        Array.prototype.forEach.call($('corrRanges').querySelectorAll('button'), function (b) {
+          b.classList.toggle('active', Number(b.dataset.corr) === win);
+        });
+        state.corr = state.series.length && calc.rollingCorrelation
+          ? calc.rollingCorrelation(state.series, win)
+          : [];
+        renderCorrelation();
+        drawCorrChart();
       });
       $('refreshBtn').addEventListener('click', function () {
         if (state.loading) return;
@@ -1403,15 +1606,16 @@
       window.addEventListener('resize', function () {
         clearTimeout(state.resizeTimer);
         state.resizeTimer = setTimeout(function () {
-          state.hover = null; $('chartTip').hidden = true; drawChart();
+          state.hover = null; $('chartTip').hidden = true; drawChart(); drawCorrChart();
         }, 150);
       });
       if (window.ResizeObserver) {
         var ro = new ResizeObserver(function () {
           clearTimeout(state.resizeTimer);
-          state.resizeTimer = setTimeout(function () { drawChart(); }, 120);
+          state.resizeTimer = setTimeout(function () { drawChart(); drawCorrChart(); }, 120);
         });
         ro.observe($('chart').parentElement);
+        ro.observe($('corrChart').parentElement);
       }
     }
 
@@ -1420,8 +1624,13 @@
       if (storedIndex && ID_NAMES[storedIndex]) state.index = storedIndex;
       var storedRange = getStorage('gz.m.range');
       if (storedRange && RANGE_MONTHS[storedRange]) state.range = storedRange;
+      var storedCorr = Number(getStorage('gz.m.corr'));
+      if (CORR_WINDOWS.indexOf(storedCorr) >= 0) state.corrWindow = storedCorr;
       Array.prototype.forEach.call($('ranges').querySelectorAll('button'), function (b) {
         b.classList.toggle('active', b.dataset.range === state.range);
+      });
+      Array.prototype.forEach.call($('corrRanges').querySelectorAll('button'), function (b) {
+        b.classList.toggle('active', Number(b.dataset.corr) === state.corrWindow);
       });
       placeholderTabs();
       bindEvents();

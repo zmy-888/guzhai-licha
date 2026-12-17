@@ -239,6 +239,105 @@
     return (value >= 0 ? '+' : '') + value.toFixed(2) + 'σ';
   }
 
+  /**
+   * 股债相关性：股票日收益与债券日收益的滚动 Pearson 相关系数。
+   * 债券收益用 10 年期国债收益率的日变动反向近似：yield[t-1] - yield[t]
+   * （收益率下行对应债券价格上涨）。收益率的单位是百分点，相关系数不受常数倍影响。
+   * 返回与 series 对齐的数组；窗口不足或样本无波动时为 null。
+   */
+  function rollingCorrelation(series, windowDays) {
+    var window = Math.max(2, Math.round(Number(windowDays) || 60));
+    if (!Array.isArray(series) || series.length === 0) return [];
+    var n = series.length;
+    var out = new Array(n).fill(null);
+    if (n < window + 1) return out;
+
+    var stockReturns = new Array(n).fill(null);
+    var bondReturns = new Array(n).fill(null);
+    for (var i = 1; i < n; i++) {
+      var close0 = Number(series[i - 1][2]);
+      var close1 = Number(series[i][2]);
+      var yield0 = Number(series[i - 1][4]);
+      var yield1 = Number(series[i][4]);
+      if (!Number.isFinite(close0) || !Number.isFinite(close1) || !Number.isFinite(yield0) || !Number.isFinite(yield1)) continue;
+      if (close0 <= 0) continue;
+      stockReturns[i] = close1 / close0 - 1;
+      bondReturns[i] = yield0 - yield1;
+    }
+
+    for (var end = window; end < n; end++) {
+      var start = end - window + 1;
+      var count = 0;
+      var sumX = 0, sumY = 0;
+      var valid = true;
+      for (var t = start; t <= end; t++) {
+        if (stockReturns[t] === null || bondReturns[t] === null) { valid = false; break; }
+        sumX += stockReturns[t];
+        sumY += bondReturns[t];
+        count += 1;
+      }
+      if (!valid || count < 2) continue;
+      var meanX = sumX / count;
+      var meanY = sumY / count;
+      var cov = 0, varX = 0, varY = 0;
+      for (var k = start; k <= end; k++) {
+        var dx = stockReturns[k] - meanX;
+        var dy = bondReturns[k] - meanY;
+        cov += dx * dy;
+        varX += dx * dx;
+        varY += dy * dy;
+      }
+      if (varX <= 1e-18 || varY <= 1e-18) continue;
+      out[end] = cov / Math.sqrt(varX * varY);
+    }
+    return out;
+  }
+
+  /** 股债相关性对应的文字解释；负值表示股债反向（债券有分散/对冲作用）。 */
+  function correlationSignal(r) {
+    var value = Number(r);
+    if (r === null || r === undefined || !Number.isFinite(value)) {
+      return {
+        key: 'na', label: '—', tone: 'neutral',
+        title: '暂无足够的日线样本',
+        text: '需要至少一个完整窗口的股票与国债日收益率样本。',
+      };
+    }
+    if (value <= -0.5) {
+      return {
+        key: 'strong-negative', label: '强负相关', tone: 'hedge',
+        title: '股债走势明显相反',
+        text: '债券对股票的对冲作用较强，股债组合的分散效果较好。',
+      };
+    }
+    if (value <= -0.2) {
+      return {
+        key: 'negative', label: '负相关', tone: 'hedge',
+        title: '股债多呈反向波动',
+        text: '股票与债券更多呈现跷跷板，债券有一定分散作用。',
+      };
+    }
+    if (value < 0.2) {
+      return {
+        key: 'weak', label: '弱相关', tone: 'neutral',
+        title: '股债相关性较弱',
+        text: '两者各自波动为主，相关性不稳定。',
+      };
+    }
+    if (value < 0.5) {
+      return {
+        key: 'positive', label: '正相关', tone: 'positive',
+        title: '股债多呈同向波动',
+        text: '股债同涨同跌增多，债券的分散效果减弱。',
+      };
+    }
+    return {
+      key: 'strong-positive', label: '强正相关', tone: 'positive',
+      title: '股债高度同向',
+      text: '债券对股票的分散/对冲作用较弱。',
+    };
+  }
+
   return {
     parseDate: parseDate,
     shiftMonths: shiftMonths,
@@ -248,5 +347,7 @@
     positionFor: positionFor,
     gaugePosition: gaugePosition,
     formatZ: formatZ,
+    rollingCorrelation: rollingCorrelation,
+    correlationSignal: correlationSignal,
   };
 });

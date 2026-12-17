@@ -37,7 +37,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 CST = timezone(timedelta(hours=8))
 APP_NAME = "股债利差"
 APP_ID = "guzhai-licha"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 LOG = logging.getLogger("guzhai.data")
 
