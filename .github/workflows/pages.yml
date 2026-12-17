@@ -1,0 +1,60 @@
+name: 更新行情并部署 GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # 北京时间 08:00–20:40，每 20 分钟刷新一次官方数据；GitHub Actions 的 cron 使用 UTC。
+    - cron: "*/20 0-12 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: guzhai-pages
+  cancel-in-progress: false
+
+jobs:
+  update-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Refresh official data and export JSON
+        run: python scripts/export_public_data.py --refresh
+
+      - name: Commit refreshed data and cache
+        run: |
+          git config user.name "guzhai-bot"
+          git config user.email "guzhai-bot@users.noreply.github.com"
+          git add data/cache.json site/data
+          if git diff --cached --quiet; then
+            echo "没有需要提交的数据变化"
+          else
+            git commit -m "chore: refresh official data"
+            git push
+          fi
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
